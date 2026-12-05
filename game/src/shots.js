@@ -1,19 +1,25 @@
-// STARFALL SURVEY — deterministic screenshot scenes. One job: step the REAL
-// game forward with the autopilot on fixed ticks, then compose each shot's frame
-// from the live state — real log entries, real cores, real relics, real surveyed
-// sites. Every frame must show ship, named sites, resources and the log at once.
-// Usage: ?shot=launch|survey|choir|chart&seed=7
+// STARFALL SURVEY — deterministic shot scenes for the entry screenshots.
+// Each scene steps the REAL game forward on fixed ticks with the
+// autopilot flying, then composes one readable frame: ship, named sites,
+// a resource figure and a survey log, every time.
+
 import { CONFIG } from './config.js';
 import { autopilotInput } from './ship.js';
 import { stepWorld } from './loop.js';
 
-/** Run the game with the autopilot for `ticks` fixed steps. */
+const DT = CONFIG.shots.dt;
+
+// The frame the shots are composed for.
+const FRAME_W = 1280;
+const FRAME_H = 800;
+
+// Run the live game forward a fixed number of ticks, autopilot at the
+// helm, stopping early if the expedition ends.
 function simulate(state, ticks) {
-  const dt = CONFIG.shots.dt;
   for (let i = 0; i < ticks; i++) {
-    const input = autopilotInput(state, dt);
-    stepWorld(state, input, dt);
     if (state.expeditionOver) break;
+    const input = autopilotInput(state, DT);
+    stepWorld(state, input, DT);
   }
 }
 
@@ -21,197 +27,329 @@ function revealed(state) {
   return state.world.sites.filter((s) => s.revealed);
 }
 
-function firstGiant(state) {
-  return revealed(state).find((s) => s.kind === 'giant' && !s.surveyed)
-    || revealed(state).find((s) => s.kind === 'giant')
-    || revealed(state)[0];
+function countRevealed(state) {
+  return revealed(state).length;
 }
 
-/** The revealed site nearest to `site` (other than itself), for framing a pair. */
-function nearestRevealedTo(state, site) {
-  let best = null;
-  let bestD = Infinity;
-  for (const s of revealed(state)) {
-    if (s === site) continue;
-    const d = Math.hypot(s.x - site.x, s.y - site.y);
-    if (d < bestD) { bestD = d; best = s; }
-  }
-  return best;
+function findChoir(state) {
+  return state.world.sites.find((s) => s.kind === 'choir');
 }
 
-/**
- * Place the ship between two named sites so both read in one frame, big.
- * The frame is 1280x800: keep labels below the title chip (y > 150), above the
- * prompt (y < 745), and left of the survey-log panel (x < 920); keep the ship
- * clear of the panel too. When the pair is wider than the safe band, the left
- * site wins and the right one bleeds toward the panel edge, never under it.
- */
-function frameTwoSites(state, a, b) {
-  const ship = state.ship;
-  ship.x = (a.x + b.x) / 2;
-  ship.y = (a.y + b.y) / 2;
-  const sites = [a, b];
-  const topLabel = Math.min(...sites.map((s) => 400 + (s.y - ship.y) - s.radius - 36));
-  const bottomEdge = Math.max(...sites.map((s) => 400 + (s.y - ship.y) + s.radius + 10));
-  const topNeed = 155 - topLabel;
-  const bottomNeed = bottomEdge - 740;
-  if (topNeed > 0 && bottomNeed > 0) ship.y -= topNeed;
-  else {
-    if (topNeed > 0) ship.y -= topNeed;
-    if (bottomNeed > 0) ship.y += bottomNeed;
-  }
-  const rightEdge = Math.max(...sites.map((s) => 640 + (s.x - ship.x) + s.radius));
-  const leftEdge = Math.min(...sites.map((s) => 640 + (s.x - ship.x) - s.radius));
-  const rightNeed = rightEdge - 900;
-  const leftNeed = 15 - leftEdge;
-  if (rightNeed > 0 && leftNeed > 0) ship.x -= leftNeed;
-  else {
-    if (rightNeed > 0) ship.x += rightNeed;
-    if (leftNeed > 0) ship.x -= leftNeed;
-  }
-  ship.vx = (b.x - a.x) * 0.12;
-  ship.vy = (b.y - a.y) * 0.12;
-  ship.angle = Math.atan2(b.y - a.y, b.x - a.x);
-  ship.thrusting = true;
+// Where a site's name tag sits in world space.
+function labelPoint(site) {
+  return { x: site.x, y: site.y - site.radius - 30 };
 }
 
-/** Compose one shot scene on a fresh state. Returns the state, frozen for capture. */
-export function applyShot(state, name) {
-  const ticks = {
-    launch: CONFIG.shots.launchTicks,
-    survey: CONFIG.shots.surveyTicks,
-    choir: CONFIG.shots.choirTicks,
-    chart: CONFIG.shots.chartTicks,
-  }[name] ?? CONFIG.shots.launchTicks;
+// Shift the ship (and therefore the camera, which tracks it) until every
+// given point lands inside its readable screen box. Each point carries
+// the screen rectangle it must stay within; the ship point itself is
+// included so the ship stays clear of the log panel too.
+function shiftForChrome(state, points) {
+  for (let pass = 0; pass < 3; pass++) {
+    const camX = cameraX(state);
+    const camY = cameraY(state);
+    let dx = 0;
+    let dy = 0;
+    for (const p of points) {
+      const px = p.x - camX;
+      const py = p.y - camY;
+      if (px < p.minX) dx -= p.minX - px;
+      if (px > p.maxX) dx += px - p.maxX;
+      if (py < p.minY) dy -= p.minY - py;
+      if (py > p.maxY) dy += py - p.maxY;
+    }
+    if (dx === 0 && dy === 0) break;
+    state.ship.x = clamp(state.ship.x + dx, 40, CONFIG.worldWidth - 40);
+    state.ship.y = clamp(state.ship.y + dy, 40, CONFIG.worldHeight - 40);
+  }
+}
 
+function cameraX(state) {
+  const maxX = Math.max(0, CONFIG.worldWidth - FRAME_W);
+  return Math.min(Math.max(state.ship.x - FRAME_W / 2, 0), maxX);
+}
+
+function cameraY(state) {
+  const maxY = Math.max(0, CONFIG.worldHeight - FRAME_H);
+  return Math.min(Math.max(state.ship.y - FRAME_H / 2, 0), maxY);
+}
+
+function chromeBox() {
+  // 840, not 850: the renderer draws a label only while its centre is
+  // strictly inside 850, so the frame must stop a little short of the
+  // edge or the tag lands exactly on it and vanishes.
+  return { minX: 60, maxX: 840, minY: 170, maxY: 730 };
+}
+
+// Frame two places side by side: park the ship halfway between them,
+// nudge it until both name tags clear the HUD chrome, then aim the ship
+// at the second place under thrust.
+function framePair(state, first, second) {
+  state.ship.x = (first.x + second.x) / 2;
+  state.ship.y = (first.y + second.y) / 2;
+  const box = chromeBox();
+  shiftForChrome(state, [
+    { ...labelPoint(first), ...box },
+    { ...labelPoint(second), ...box },
+    { x: state.ship.x, y: state.ship.y, minX: 200, maxX: 900, minY: 200, maxY: 720 },
+  ]);
+  const dx = second.x - state.ship.x;
+  const dy = second.y - state.ship.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const speed = 140;
+  state.ship.vx = (dx / len) * speed;
+  state.ship.vy = (dy / len) * speed;
+  state.ship.angle = Math.atan2(dy, dx);
+  state.ship.thrusting = true;
+}
+
+function setCourse(state, site) {
+  state.course = { x: site.x, y: site.y };
+}
+
+// If the Choir was already charted, wind that one survey back out so the
+// frame shows the approach instead of the aftermath: the site uncharts,
+// its cores and relic come off the tally, its log line goes away, and
+// the expedition is un-ended.
+function unwindChoir(state) {
+  const choir = findChoir(state);
+  if (!choir || !choir.surveyed) return;
+  choir.surveyed = false;
+  choir.discovery = null;
+  state.surveyedCount = Math.max(0, state.surveyedCount - 1);
+  state.cores = Math.max(0, state.cores - choir.cores);
+  state.relics = Math.max(0, state.relics - choir.relics);
+  state.log = state.log.filter((entry) => {
+    const words = entry.text ?? entry.message ?? String(entry);
+    return !(words.includes('answered') && words.includes('Starfall Choir'));
+  });
+  state.expeditionOver = false;
+  state.won = false;
+}
+
+// Fly the game until enough of the sector is charted for the deep scenes,
+// then hand back the Choir, revealed and ready to frame.
+function prepareDeepScene(state, ticks) {
   simulate(state, ticks);
+  if (state.surveyedCount < 6) simulate(state, CONFIG.shots.choirTicks);
+  // If the autopilot already answered the Choir, the run ended early
+  // with the richest finds still ahead: fly on past the win, two legs
+  // at most, so the tally keeps growing. The Choir survey itself is
+  // wound back out below, leaving the approach as the frame.
+  let legs = 0;
+  while (state.expeditionOver && legs < 2) {
+    state.expeditionOver = false;
+    state.won = false;
+    state.lost = false;
+    simulate(state, CONFIG.shots.choirTicks);
+    legs++;
+  }
+  // Still no artefact in the tally? Keep flying while the expedition
+  // is open until one turns up, two legs at most.
+  legs = 0;
+  while (state.relics === 0 && legs < 2 && !state.expeditionOver) {
+    simulate(state, CONFIG.shots.choirTicks);
+    legs++;
+  }
+  unwindChoir(state);
+  const choir = findChoir(state);
+  choir.revealed = true;
+  return choir;
+}
 
-  // The Choir shot needs the deep signal: keep flying until 6 surveys land.
-  if ((name === 'choir' || name === 'chart') && state.surveyedCount < CONFIG.deepSignalAfter) {
-    simulate(state, 7200);
+function sceneLaunch(state) {
+  simulate(state, CONFIG.shots.launchTicks);
+
+  const giants = revealed(state).filter((s) => s.kind === 'giant');
+  const station = state.world.station;
+  let giant = null;
+  let best = Infinity;
+  for (const g of giants) {
+    const d = Math.hypot(g.x - station.x, g.y - station.y);
+    if (d < best) {
+      best = d;
+      giant = g;
+    }
+  }
+  if (!giant) {
+    const seen = revealed(state);
+    giant = seen.length ? seen[0] : null;
+  }
+  if (!giant) {
+    // Nothing lit up yet: light the nearest giant ourselves so the
+    // cover still shows the station beside a ringed world.
+    let nearest = null;
+    let near = Infinity;
+    for (const s of state.world.sites) {
+      if (s.kind !== 'giant') continue;
+      const d = Math.hypot(s.x - station.x, s.y - station.y);
+      if (d < near) {
+        near = d;
+        nearest = s;
+      }
+    }
+    nearest.revealed = true;
+    giant = nearest;
   }
 
-  const ship = state.ship;
-  const sites = revealed(state);
+  framePair(state, station, giant);
+  if (state.ship.fuel < 82) state.ship.fuel = 82;
+  state.surveyTarget = null;
+  state.survey.progress = 0;
+  state.survey.site = null;
+  state.scan.active = true;
+  state.scan.r = 340;
+  state.scan.maxR = 950;
+  state.scan.x = state.ship.x;
+  state.scan.y = state.ship.y;
+}
 
-  if (name === 'launch') {
-    // Cover: leaving Ember Station under thrust between the station and a
-    // ringed giant, scan pulse out, log already full of finds.
-    const giant = firstGiant(state);
-    if (giant) frameTwoSites(state, state.world.station, giant);
-    else if (sites.length > 0) frameTwoSites(state, state.world.station, sites[0]);
-    ship.fuel = Math.max(ship.fuel, 82);
-    state.surveyTarget = null;
-    state.survey.site = null;
-    state.survey.progress = 0;
-    state.scan.active = true;
-    state.scan.r = 340;
-    state.scan.maxR = 950;
-    state.scan.x = ship.x;
-    state.scan.y = ship.y;
-  } else if (name === 'survey') {
-    // Mid-channel survey at a revealed, not-yet-surveyed world — the progress
-    // ring half drawn, a second named world in the same frame, cores ticking.
-    const target = revealed(state).find((s) => !s.surveyed) || firstGiant(state);
-    if (target) {
-      const orbit = target.radius + CONFIG.survey.orbitPad;
-      ship.x = target.x - orbit * 0.75;
-      ship.y = target.y + orbit * 0.55;
-      ship.vx = 0;
-      ship.vy = 0;
-      ship.angle = Math.atan2(target.y - ship.y, target.x - ship.x);
-      ship.thrusting = false;
-      // Keep a near neighbour in the same frame, but only if its label can
-      // stay inside the readable area: right of the log panel, left of the
-      // edge, below the title chip, above the prompt.
-      const other = nearestRevealedTo(state, target);
-      if (other && Math.hypot(other.x - target.x, other.y - target.y) < 800) {
-        const ox = 640 + (other.x - ship.x);
-        const oy = 400 + (other.y - ship.y);
-        const labelY = oy - other.radius - 36;
-        const bottomEdge = oy + other.radius + 10;
-        if (ox > 820) ship.x += ox - 820;
-        if (ox < 110) ship.x -= 110 - ox;
-        if (labelY < 155) ship.y -= 155 - labelY;
-        if (bottomEdge > 740) ship.y += bottomEdge - 740;
+function sceneSurvey(state) {
+  simulate(state, CONFIG.shots.surveyTicks);
+
+  let target = null;
+  let best = Infinity;
+  for (const s of revealed(state)) {
+    if (s.surveyed) continue;
+    const d = Math.hypot(s.x - state.ship.x, s.y - state.ship.y);
+    if (d < best) {
+      best = d;
+      target = s;
+    }
+  }
+  if (!target) {
+    // Everything seen is already charted: reveal the closest uncharted
+    // place so there is still a survey to show.
+    for (const s of state.world.sites) {
+      if (s.surveyed) continue;
+      const d = Math.hypot(s.x - state.ship.x, s.y - state.ship.y);
+      if (d < best) {
+        best = d;
+        target = s;
       }
-      // The target's own label must clear the log panel too.
-      const tx = 640 + (target.x - ship.x);
-      if (tx > 830) ship.x += tx - 830;
-      state.surveyTarget = target;
-      state.survey.site = target;
-      state.survey.progress = 0.55;
-      state.course = { x: target.x, y: target.y };
     }
-  } else if (name === 'choir') {
-    // Far corner at the Starfall Choir, log long, map mostly charted. If the
-    // autopilot already answered the Choir during the sim, unwind just that
-    // one survey so the shot shows the approach, not the end screen.
-    const choir = state.world.sites.find((s) => s.kind === 'choir');
-    if (choir && choir.surveyed) {
-      choir.surveyed = false;
-      choir.discovery = null;
-      state.surveyedCount -= 1;
-      state.cores -= choir.cores;
-      state.relics -= choir.relics;
-      const idx = state.log.findIndex((e) => e.text.includes('answered The Starfall Choir'));
-      if (idx >= 0) state.log.splice(idx, 1);
-      state.expeditionOver = false;
-      state.won = false;
-    }
-    if (choir) {
-      // Frame the Choir with its most horizontal charted neighbour, so both
-      // labels stay inside the frame instead of one bleeding off the bottom.
-      let other = null;
-      let bestScore = Infinity;
-      for (const s of revealed(state)) {
-        if (s === choir) continue;
-        const d = Math.hypot(s.x - choir.x, s.y - choir.y);
-        if (d > 1000) continue;
-        const score = Math.abs(s.y - choir.y) + d * 0.15;
-        if (score < bestScore) { bestScore = score; other = s; }
-      }
-      if (other) frameTwoSites(state, other, choir);
-      else {
-        ship.x = choir.x - 340;
-        ship.y = choir.y + 190;
-        ship.vx = 60;
-        ship.vy = -40;
-        ship.angle = Math.atan2(choir.y - ship.y, choir.x - ship.x);
-        ship.thrusting = true;
-      }
-      state.surveyTarget = choir;
-      state.survey.site = choir;
-      state.survey.progress = 0.35;
-      state.course = { x: choir.x, y: choir.y };
-    }
-  } else if (name === 'chart') {
-    // Sector chart overlay: the whole Reach, routes and legend at a glance.
-    // If the autopilot already answered the Choir during the sim, unwind just
-    // that one survey so the chart shows the expedition mid-flight, not won.
-    const choir = state.world.sites.find((s) => s.kind === 'choir');
-    if (choir && choir.surveyed) {
-      choir.surveyed = false;
-      choir.discovery = null;
-      state.surveyedCount -= 1;
-      state.cores -= choir.cores;
-      state.relics -= choir.relics;
-      const idx = state.log.findIndex((e) => e.text.includes('answered The Starfall Choir'));
-      if (idx >= 0) state.log.splice(idx, 1);
-      state.expeditionOver = false;
-      state.won = false;
-    }
-    state.chartOpen = true;
-    if (choir) state.course = { x: choir.x, y: choir.y };
+    target.revealed = true;
   }
 
+  const orbit = target.radius + CONFIG.survey.orbitPad;
+  state.ship.x = target.x - 0.75 * orbit;
+  state.ship.y = target.y + 0.55 * orbit;
+  state.ship.vx = 0;
+  state.ship.vy = 0;
+  state.ship.angle = Math.atan2(target.y - state.ship.y, target.x - state.ship.x);
+  state.ship.thrusting = false;
+  state.surveyTarget = target;
+  state.survey.site = target;
+  state.survey.progress = 0.55;
+  setCourse(state, target);
+
+  // Keep the target's tag and any close neighbour's tag inside the
+  // readable area, with only a small nudge so the ship stays on its
+  // orbit ring.
+  const box = chromeBox();
+  const points = [{ ...labelPoint(target), ...box }];
+  let neighbour = null;
+  let near = Infinity;
+  for (const s of revealed(state)) {
+    if (s === target) continue;
+    const d = Math.hypot(s.x - target.x, s.y - target.y);
+    if (d < 800 && d < near) {
+      near = d;
+      neighbour = s;
+    }
+  }
+  if (neighbour) points.push({ ...labelPoint(neighbour), ...box });
+  const beforeX = state.ship.x;
+  const beforeY = state.ship.y;
+  shiftForChrome(state, points);
+  const moved = Math.hypot(state.ship.x - beforeX, state.ship.y - beforeY);
+  if (moved > 160) {
+    const k = 160 / moved;
+    state.ship.x = beforeX + (state.ship.x - beforeX) * k;
+    state.ship.y = beforeY + (state.ship.y - beforeY) * k;
+  }
+}
+
+function sceneChoir(state) {
+  const choir = prepareDeepScene(state, CONFIG.shots.choirTicks);
+
+  // The most horizontal revealed neighbour within reach: a frame that
+  // reads left-to-right instead of diagonally.
+  let neighbour = null;
+  let bestScore = Infinity;
+  for (const s of revealed(state)) {
+    if (s === choir) continue;
+    const d = Math.hypot(s.x - choir.x, s.y - choir.y);
+    if (d > 1000) continue;
+    const score = Math.abs(s.y - choir.y) + 0.15 * d;
+    if (score < bestScore) {
+      bestScore = score;
+      neighbour = s;
+    }
+  }
+  if (!neighbour) {
+    let near = Infinity;
+    for (const s of revealed(state)) {
+      if (s === choir) continue;
+      const d = Math.hypot(s.x - choir.x, s.y - choir.y);
+      if (d < near) {
+        near = d;
+        neighbour = s;
+      }
+    }
+  }
+  if (neighbour) {
+    framePair(state, neighbour, choir);
+  } else {
+    state.ship.x = choir.x - 300;
+    state.ship.y = choir.y + 180;
+    state.ship.vx = 0;
+    state.ship.vy = 0;
+    state.ship.angle = Math.atan2(choir.y - state.ship.y, choir.x - state.ship.x);
+    state.ship.thrusting = true;
+  }
+  state.surveyTarget = choir;
+  state.survey.site = choir;
+  state.survey.progress = 0.35;
+  setCourse(state, choir);
+}
+
+function sceneChart(state) {
+  const choir = prepareDeepScene(state, CONFIG.shots.chartTicks);
+  state.chartOpen = true;
+  setCourse(state, choir);
+}
+
+// Park the game as a still frame: no autopilot, no motion, no cards,
+// no end screen, and the engine sound off.
+function finish(state, name) {
   state.autopilot = false;
   state.frozen = true;
-  state.discovery = null; // a stale card would sit frozen over the frame
+  state.discovery = null;
   state.expeditionOver = false;
   state.won = false;
   state.lost = false;
-  state.audio.engine(false);
-  console.info(`[shot] ${name} seed=${state.seed} surveyed=${state.surveyedCount} log=${state.log.length} cores=${state.cores} relics=${state.relics} fuel=${Math.round(state.ship.fuel)} revealed=${sites.length}`);
-  return state;
+  if (state.audio && typeof state.audio.engine === 'function') state.audio.engine(false);
+  console.info(
+    '[shot] ' + name +
+      ' seed=' + state.seed +
+      ' surveyed=' + state.surveyedCount +
+      ' log=' + state.log.length +
+      ' cores=' + state.cores +
+      ' relics=' + state.relics +
+      ' fuel=' + Math.round(state.ship.fuel) +
+      ' revealed=' + countRevealed(state),
+  );
+}
+
+export function applyShot(state, name) {
+  if (name === 'survey') sceneSurvey(state);
+  else if (name === 'choir') sceneChoir(state);
+  else if (name === 'chart') sceneChart(state);
+  else sceneLaunch(state);
+  finish(state, name);
+}
+
+function clamp(v, lo, hi) {
+  return Math.min(Math.max(v, lo), hi);
 }

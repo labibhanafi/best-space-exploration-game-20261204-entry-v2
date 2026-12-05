@@ -1,58 +1,84 @@
-// STARFALL SURVEY — tuning constants. One job: every number the game balances on.
-// Fuel makes every route a decision; cores buy upgrades, relics are the rare find;
-// the Starfall Choir is the goal waiting in the far corner.
+// STARFALL SURVEY — every tuning number lives here, so the rest of the
+// game can stay dumb about balance. Change a value here and the whole
+// game (physics, economy, screenshots) follows it.
+
 export const CONFIG = {
+  // The sector the player flies in, in world units.
   worldWidth: 4800,
   worldHeight: 3600,
-  siteCount: 21, // 20 chartable sites + the Starfall Choir
-  deepSignalAfter: 6, // surveys before the Starfall Choir signal appears
+
+  // How many places exist to chart, and how many surveys wake the deep signal.
+  siteCount: 21,
+  deepSignalAfter: 6,
+
+  // The survey ship: how hard it pushes, turns, drifts and drinks fuel.
   ship: {
-    accel: 240, // px/s^2 at full thrust (engine upgrades add 12% each)
-    turnRate: 3.5, // rad/s
-    drag: 0.10, // velocity damping per second
+    accel: 240,
+    turnRate: 3.5,
+    drag: 0.10,
     maxSpeed: 560,
     radius: 15,
-    thrustFuel: 3.0, // fuel per second under thrust
+    thrustFuel: 3.0,
     brakeFuel: 1.0,
     startFuel: 100,
     startHull: 100,
   },
+
+  // The scan pulse: how far it reaches, how fast it comes back, how close
+  // a site must be to the pulse edge before it lights up.
   scan: {
     baseRadius: 640,
     radiusPerLevel: 160,
     cooldownSec: 1.1,
-    revealMargin: 40, // a site counts as revealed when the pulse passes it
+    revealMargin: 40,
   },
+
+  // Surveying: hold the channel for two seconds inside the orbit ring.
   survey: {
-    channelSec: 2.0, // hold E in the orbit ring to complete a survey
-    orbitPad: 92, // orbit ring sits this far outside the site's radius
+    channelSec: 2.0,
+    orbitPad: 92,
   },
+
+  // Ember Station: how close you must be to dock, how fast it refuels you,
+  // and what a hull patch costs.
   station: {
     dockRadius: 160,
-    refuelRate: 60, // fuel per second while docked
-    repairCost: 3, // cores to patch the hull back to full
+    refuelRate: 60,
+    repairCost: 3,
   },
+
+  // Dock upgrades, priced in data cores. The first engine level costs 5
+  // cores — a whole survey's usual haul — so buying it is a real decision
+  // about where your cores go, not a reflex tap on arrival.
   upgrades: {
-    // Reviser note (2026-12-05): first engine level 4 -> 5 cores. At 4 it cost
-    // less than one survey's typical reward (+5..7 cores), so it was an automatic
-    // buy at the first dock with no decision; at 5 it costs a full survey's
-    // reward, so the opening upgrade is a real choice. Live play only: the
-    // autopilot never buys upgrades, so the ?shot= scenes are unaffected.
-    engine: [5, 7, 10], // core costs per level; +12% thrust each
-    scanner: [4, 7, 10], // +160 scan radius each
-    plating: [4, 7, 10], // +25 max hull each
-    tanks: [3, 6, 9], // +25 max fuel each
+    engine: [5, 7, 10],
+    scanner: [4, 7, 10],
+    plating: [4, 7, 10],
+    tanks: [3, 6, 9],
   },
+
+  // Drifting rock fields: how many, how dense, how hard they hit, and how
+  // long the ship stays untouchable after a bump.
   asteroids: {
     fields: 9,
     rocksPerField: 5,
     damage: 9,
     invulnerableSec: 1.0,
   },
+
+  // The autopilot that flies the attract mode: refuel before the tank gets
+  // this low, and call a leg done once it is this close.
   autopilot: {
-    refuelBelow: 55, // head for the station under this fuel
+    refuelBelow: 55,
     arriveDistance: 60,
   },
-  // Deterministic screenshot scenes step the real game with fixed ticks.
-  shots: { dt: 1 / 60, launchTicks: 3000, surveyTicks: 2600, choirTicks: 7200, chartTicks: 7200 },
+
+  // Fixed-step size and tick budgets for the deterministic shot scenes.
+  shots: {
+    dt: 1 / 60,
+    launchTicks: 3000,
+    surveyTicks: 2600,
+    choirTicks: 7200,
+    chartTicks: 7200,
+  },
 };
