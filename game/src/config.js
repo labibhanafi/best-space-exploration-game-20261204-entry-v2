@@ -33,7 +33,12 @@ export const CONFIG = {
     repairCost: 3, // cores to patch the hull back to full
   },
   upgrades: {
-    engine: [4, 7, 10], // core costs per level; +12% thrust each
+    // Reviser note (2026-12-05): first engine level 4 -> 5 cores. At 4 it cost
+    // less than one survey's typical reward (+5..7 cores), so it was an automatic
+    // buy at the first dock with no decision; at 5 it costs a full survey's
+    // reward, so the opening upgrade is a real choice. Live play only: the
+    // autopilot never buys upgrades, so the ?shot= scenes are unaffected.
+    engine: [5, 7, 10], // core costs per level; +12% thrust each
     scanner: [4, 7, 10], // +160 scan radius each
     plating: [4, 7, 10], // +25 max hull each
     tanks: [3, 6, 9], // +25 max fuel each
